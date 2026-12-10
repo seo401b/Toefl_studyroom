@@ -1,0 +1,13 @@
+begin;
+create table public.studio_keys(user_id uuid primary key references auth.users on delete cascade, ciphertext text not null);
+alter table public.studio_keys enable row level security;
+revoke all on public.studio_keys from public,anon,authenticated;
+grant select,insert,update on public.studio_keys to service_role;
+create table public.studio_progress(user_id uuid not null default auth.uid() references auth.users on delete cascade,id uuid primary key, task int check(task between 0 and 11),score int check(score between 0 and 100),feedback text,diagnostic boolean not null,created_at timestamptz default now());
+alter table public.studio_progress enable row level security;
+revoke all on public.studio_progress from public,anon,authenticated;
+grant select,insert on public.studio_progress to authenticated;
+create policy own_read on public.studio_progress for select to authenticated using(user_id=(select auth.uid()));
+create policy own_write on public.studio_progress for insert to authenticated with check(user_id=(select auth.uid()));
+create index studio_progress_owner on public.studio_progress(user_id,created_at desc);
+commit;

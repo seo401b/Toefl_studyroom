@@ -1,0 +1,14 @@
+export const tasks = [
+["Reading","Complete the Words","words","Trees provide shelter for birds. Their roots also prev___ erosion and impr___ soil quality.","ent / ove"],
+["Reading","Read in Daily Life","mc","Library notice: The north entrance will close for repairs on Tuesday. Visitors may still enter through the garden.\nHow can visitors enter on Tuesday?","Through the garden","Through the north entrance","Only with a reservation"],
+["Reading","Read an Academic Passage","mc","Desert plants often open their pores at night, when cooler air slows evaporation. They store the carbon dioxide they absorb and use it during the day.\nWhat advantage does opening pores at night provide?","It limits water loss.","It increases daytime heat.","It speeds up evaporation."],
+["Listening","Listen and Choose a Response","listen","Would you mind moving your bag?","Of course. I'll put it on the floor.","It belongs to my sister.","I moved here last week."],
+["Listening","Listen to a Conversation","listen","Maya: Is the study room free at four? Ben: The debate team booked it then. We can use it at five. Maya: Let's meet there at five.\nWhen will the speakers meet?","At five","At four","Before the debate"],
+["Listening","Listen to an Announcement","listen","The campus shuttle will leave from the gym today because workers are repairing the road near its usual stop at the library.\nWhere should passengers wait today?","At the gym","At the library","At the garage"],
+["Listening","Listen to an Academic Talk","listen","Some birds hide seeds in hundreds of places. Remembering those locations gives the birds access to food when winter covers the ground. Unrecovered seeds sometimes grow into trees.\nHow can this behavior benefit the forest?","Forgotten seeds can grow.","Birds remove all the snow.","Seeds become easier to see."],
+["Writing","Build a Sentence","order","How does tutoring help you?","It helps me organize my ideas"],
+["Writing","Write an Email","write","You missed a campus workshop because its location changed. Write to the organizer. Explain what happened, request the materials, and suggest how to communicate future changes.","Mention the location change, request materials politely, and suggest a notification method."],
+["Writing","Write for an Academic Discussion","write","Professor: Should universities require group projects? Mina values collaboration. Luis says individual grades can be unfair. Add your position and support it with an example.","State your position, engage with a classmate's idea, and develop a specific example."],
+["Speaking","Listen and Repeat","repeat","Please return all borrowed equipment before the laboratory closes.","Repeat the whole sentence accurately."],
+["Speaking","Take an Interview","speak","Tell me about a time you learned a difficult skill. What helped you improve?","Describe the skill, a challenge, and one action that helped."]];
+export const diagnostic=[1,5,7,10];
