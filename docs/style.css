@@ -16,3 +16,9 @@ header{min-height:72px}main{padding-bottom:12px}.hero{padding:clamp(24px,4vw,44p
 #choices .sentence{flex-basis:100%;min-height:48px;margin:0;padding:10px;background:#f4f7ef;border-radius:8px}
 aside small{display:block;margin-top:15px}.skip{position:absolute;left:12px;top:-80px;background:white;padding:10px;z-index:2}.skip:focus{top:8px}
 @media(max-width:480px){#choices.library{grid-template-columns:1fr}nav{justify-content:space-between}header{min-height:0}#actions button{flex:1 1 auto}.crumb{margin:16px 0 10px}}
+
+.repeat-card{width:100%;padding:20px;border:1px solid #d4dfd7;border-radius:14px;background:#f5f8f3}
+.repeat-card strong{font-size:20px;color:#193e35}.repeat-card p{margin:6px 0 16px}.repeat-controls{display:flex;gap:8px;flex-wrap:wrap}
+.repeat-card[data-phase=recording] strong{color:#983a2c}.repeat-card[data-phase=recording] button:first-child{background:#193e35;color:white}
+#media.preparing-repeat:empty{display:block}.preparing-repeat::after,.repeat-card[data-phase=prepare] strong::before,.repeat-card[data-phase=scoring] strong::before{content:"";display:inline-block;width:16px;height:16px;margin-right:9px;border:2px solid #b9cec1;border-top-color:#29594d;border-radius:50%;animation:repeat-spin 1s linear infinite}
+@keyframes repeat-spin{to{transform:rotate(360deg)}}@media(prefers-reduced-motion:reduce){.preparing-repeat::after,.repeat-card strong::before{animation:none!important}}

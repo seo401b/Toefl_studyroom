@@ -1,3 +1,4 @@
+import {repeatAttempt} from "./repeat.mjs";
 import {assess} from "./pronunciation.mjs";
 import {config} from "./config.mjs?v=7";
 import {tasks,diagnostic} from "./tasks.mjs";
@@ -47,7 +48,9 @@ function linkAction(parent, label, path){
 function button(parent,label,fn){const b=document.createElement("button");b.textContent=label;b.onclick=async()=>{if(busy)return;busy=true;try{await fn()}catch(e){$("result").textContent=e.message}finally{busy=false}};if(parent.id==="actions" && !["직접 유형 고르기","다른 유형 선택","유형 목록","진단 홈","학습실"].includes(label))b.classList.add("primary");parent.append(b);return b}
 let referenceObjectUrl="";
 let listeningPlayer=null, neuralWorker=null;
+let closeRepeat;
 function clear(){
+ closeRepeat?.();closeRepeat=null;$("media").classList.remove("preparing-repeat");
  view++;
  if(referenceObjectUrl)URL.revokeObjectURL(referenceObjectUrl);referenceObjectUrl="";
  listeningPlayer?.pause();listeningPlayer=null;
@@ -178,36 +181,44 @@ async function practice(i,test){
  const started=view;isTest=test;active=i;
  const [section,name,kind,base,answer,...distractors]=tasks[i];
  $("stage").textContent=test?"실력 진단 · "+(diagnostic.indexOf(i)+1)+" / 4":section;
+ if(kind==="repeat" && !test && aiReady){
+  try{
+   neuralWorker=new Worker(new URL("./voice.mjs?v=2",import.meta.url),{type:"module"});
+   neuralWorker.postMessage({warm:true});
+  }catch{neuralWorker=null;}
+  $("media").classList.add("preparing-repeat");
+ }
  $("title").textContent=name;let q={prompt:base,answer,options:[answer,...distractors]};
  if(!test&&aiReady){$("material").textContent="최근 풀이에 맞춰 문제를 생성하고 있어요.";
  try{q=await tutor({action:"generate",task:name,sample:base,history:records.slice(-8).map(r=>({task:tasks[r.task]?.[1],score:r.score,feedback:r.feedback?.slice(0,350)}))});
  if(started!==view)return;
  if(typeof q.prompt!=="string"||typeof q.answer!=="string"||(["mc","listen"].includes(kind)&&(!Array.isArray(q.options)||!q.options.includes(q.answer))))throw Error("문항 형식을 확인할 수 없습니다.");
- }catch(e){if(started!==view)return;$("result").textContent=e.message;button($("actions"),"다시 시도",()=>go("practice/"+i));button($("actions"),"학습실",()=>go("home"));return}}
+ }catch(e){if(started!==view)return;$("media").classList.remove("preparing-repeat");neuralWorker?.terminate();neuralWorker=null;$("result").textContent=e.message;button($("actions"),"다시 시도",()=>go("practice/"+i));button($("actions"),"학습실",()=>go("home"));return}}
  const spoken=["listen","repeat","speak"].includes(kind);
  $("material").textContent=spoken?(kind==="repeat"?"기준 음성을 듣고 그대로 따라 말하세요. 녹음 종료를 누르면 발음·억양·리듬을 자동 비교합니다.":kind==="speak"?"인터뷰 질문을 듣고 영어로 답하세요.":"듣고 알맞은 답을 고르세요."):q.prompt;
+ if(kind==="repeat"){
+  $("media").classList.remove("preparing-repeat");
+  $("material").textContent="한 번 듣고 그대로 따라 말하세요.";
+  const preparedWorker=neuralWorker;neuralWorker=null;
+  closeRepeat=repeatAttempt({panel:$("media"),sample:test||!aiReady?"./audio/"+i+".mp3":null,sentence:q.prompt,preparedWorker,assess,finish});
+  linkAction($("actions"),test?"진단 홈":"유형 목록",test?"home":"library/"+section);
+  return;
+ }
  if(spoken)audioControl(i,q.prompt,test||!aiReady);
  let getAnswer;let textInput;
  if(["listen","mc"].includes(kind)){let selected="";$("choices").className="answers";for(const value of shuffle(q.options)){const b=button($("choices"),value,()=>{selected=value;for(const x of $("choices").children)x.setAttribute("aria-pressed",String(x===b))});b.setAttribute("aria-pressed","false");}getAnswer=()=>selected}
  else if(kind==="order"){let order=[];const line=document.createElement("p");line.className="sentence";line.textContent="단어를 선택해 문장을 완성하세요.";$("choices").append(line);for(const token of shuffle(q.answer.split(/\s+/))){const b=button($("choices"),token,()=>{order.push(token);b.disabled=true;line.textContent=order.join(" ")})}button($("choices"),"다시 배열",()=>{order=[];line.textContent="";$("choices").querySelectorAll("button").forEach(b=>b.disabled=false)});getAnswer=()=>order.join(" ")}
- else if(kind==="repeat"){getAnswer=()=>"";}
  else{textInput=document.createElement("textarea");textInput.rows=kind==="write"?8:3;textInput.placeholder=kind==="words"?"빠진 철자를 순서대로 / 로 구분":"영어 답안 또는 녹음 전사";textInput.setAttribute("aria-label","영어 답안");$("choices").append(textInput);getAnswer=()=>textInput.value.trim()}
- if(["speak","repeat"].includes(kind)){
+ if(kind==="speak"){
  const mic=button($("media"),"● 녹음 시작",async()=>{
  if(recorder?.state==="recording"){recorder.stop();mic.textContent="● 다시 녹음";return}
- if(kind==="repeat"&&(!listeningPlayer?.src||listeningPlayer.error))throw Error("먼저 기준 음성을 생성하고 들어보세요.");listeningPlayer?.pause();window.speechSynthesis?.cancel();player.pause();blob=null;
+ listeningPlayer?.pause();window.speechSynthesis?.cancel();player.pause();blob=null;
  if(!navigator.mediaDevices?.getUserMedia || !window.MediaRecorder)throw Error("녹음을 지원하는 브라우저에서 이 페이지를 열어 주세요.");
  let acquired;
  try{acquired=await navigator.mediaDevices.getUserMedia({audio:true})}catch(e){throw Error(e.name==="NotAllowedError"?"마이크 사용을 허용한 뒤 다시 녹음하세요.":"마이크 연결 상태를 확인하고 다시 시도하세요.")}
  if(started!==view){acquired.getTracks().forEach(t=>t.stop());return}
  stream=acquired;const current=new MediaRecorder(stream),chunks=[];recorder=current;const tracks=stream.getTracks();current.ondataavailable=e=>chunks.push(e.data);
  current.onstop=async()=>{tracks.forEach(t=>t.stop());if(recorder!==current)return;blob=new Blob(chunks,{type:current.mimeType});if(playUrl)URL.revokeObjectURL(playUrl);playUrl=URL.createObjectURL(blob);player.src=playUrl;player.hidden=false;
- if(kind==="repeat"){
- const recording=blob,source=listeningPlayer.src;mic.disabled=true;$("result").textContent="기준 음성과 발음·억양·리듬을 비교하고 있어요…";
- try{const evaluation=await assess(source,recording);if(recorder!==current)return;await finish(evaluation.score,evaluation.feedback);mic.hidden=true}
- catch(e){if(recorder===current)$("result").textContent=e.message}
- finally{mic.disabled=false}
- }
  };current.start();mic.textContent="■ 녹음 종료"});
  const player=document.createElement("audio");player.controls=true;player.hidden=true;$("media").append(player);
  }
@@ -222,14 +233,14 @@ async function practice(i,test){
  else{const actual=kind==="words"?response.split("/").map(norm):[norm(response)],expected=kind==="words"?q.answer.split("/").map(norm):[norm(q.answer)];score=Math.round(100*expected.filter((v,j)=>v===actual[j]).length/Math.max(expected.length,actual.length));feedback="정답 · "+q.answer+"\n내 답 · "+response}
  await finish(score,feedback);
  });
- async function finish(score,feedback){if(started!==view)return;const row={id:crypto.randomUUID(),task:i,score,feedback,diagnostic:test};if(session)await api("/rest/v1/studio_progress",row);records.push(row);overview();if(!session)localStorage.setItem(local,JSON.stringify(records));if(started!==view)return;$("choices").replaceChildren();$("actions").replaceChildren();$("result").textContent=score+"%\n"+feedback;if(test){
+ async function finish(score,feedback){if(started!==view)return;$("result").textContent=score+"%\n"+feedback;const row={id:crypto.randomUUID(),task:i,score,feedback,diagnostic:test};if(session)await api("/rest/v1/studio_progress",row);records.push(row);overview();if(!session)localStorage.setItem(local,JSON.stringify(records));if(started!==view)return;$("choices").replaceChildren();$("actions").replaceChildren();$("result").textContent=score+"%\n"+feedback;if(test){
  const next=diagnostic.find(n=>!records.some(r=>r.task===n&&r.diagnostic));
  linkAction($("actions"),next===undefined?"추천 학습 보기":"다음 진단 문제",next===undefined?"home":"diagnostic/"+next);
  }else{
  linkAction($("actions"),"같은 유형 다시 연습","practice/"+i);
  linkAction($("actions"),"다른 유형 선택","library/"+section);
  }
- if(spoken){const details=document.createElement("details"),label=document.createElement("summary"),script=document.createElement("p");label.textContent="영어 스크립트 보기";script.lang="en";script.textContent=q.prompt;details.append(label,script);$("choices").append(details)}}
+ if(spoken){const details=document.createElement("details"),label=document.createElement("summary"),script=document.createElement("p");label.textContent="영어 원문 보기";script.lang="en";script.textContent=q.prompt;details.append(label,script);$("choices").append(details)}}
 }
 function audioControl(index,script,isSample){
  const audio=document.createElement("audio");audio.controls=true;listeningPlayer=audio;

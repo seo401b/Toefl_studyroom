@@ -1,7 +1,12 @@
 import {KokoroTTS} from "https://cdn.jsdelivr.net/npm/kokoro-js@1.2.1/dist/kokoro.web.js";
+let enginePromise;
+function loadVoice(){
+ return enginePromise ||= KokoroTTS.from_pretrained("onnx-community/Kokoro-82M-v1.0-ONNX",{dtype:"q8",device:"wasm"}).catch(error=>{enginePromise=null;throw error});
+}
 self.onmessage=async({data})=>{
  try{
- const engine=await KokoroTTS.from_pretrained("onnx-community/Kokoro-82M-v1.0-ONNX",{dtype:"q8",device:"wasm"});
+ if(data?.warm){await loadVoice().catch(()=>{});return;}
+ const engine=await loadVoice();
  const turns=String(data).split(/(?=(?:Maya|Ben):)|\n/).filter(t=>t.trim());
  const clips=[];
  for(const turn of turns){const voice=turn.startsWith("Ben:")?"am_michael":"af_heart";const audio=await engine.generate(turn.replace(/^(Maya|Ben):\s*/,""),{voice});clips.push(audio.audio,new Float32Array(5400));}
