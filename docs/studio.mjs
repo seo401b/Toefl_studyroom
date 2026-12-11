@@ -1,5 +1,5 @@
 import {assess} from "./pronunciation.mjs";
-import {config} from "./config.mjs?v=6";
+import {config} from "./config.mjs?v=7";
 import {tasks,diagnostic} from "./tasks.mjs";
 const $=id=>document.getElementById(id);
 const local="studio-v2-demo";
@@ -26,7 +26,8 @@ async function enterAccount(value){
  setSession(value);records=[];aiReady=false;
  records=(await api("/rest/v1/studio_progress?select=*&order=created_at.desc&limit=1000",null,"GET")).reverse();
  if(config.tutorEnabled){
-  const status=await tutor({action:"status"});aiReady=Boolean(status.connected);$("onboard").hidden=aiReady;
+  try{aiReady=Boolean((await tutor({action:"status"})).connected)}
+  catch{$("notice").textContent="AI 연결 상태를 확인할 수 없습니다. 기본 문제는 계속 이용할 수 있습니다."}
  }
  page();
 }
@@ -98,7 +99,12 @@ function page(){
   $("settings").hidden=false;
   $("guest").hidden=Boolean(session);
   $("logout").hidden=!session;
-  $("aiSettings").hidden=!aiReady;
+  $("onboard").hidden=!session||!config.tutorEnabled;
+  $("aiSettings").hidden=!session||!config.tutorEnabled;
+  $("model").value=localStorage.getItem(modelSlot())||"gpt-4.1-mini";
+  $("disconnect").hidden=!aiReady;
+  $("save").textContent=aiReady?"새 키로 교체":"키 연결";
+  $("aiState").textContent=aiReady?"개인 키 연결됨":"개인 키 미연결";
   if(session)linkAction($("actions"),"내 학습 기록","profile");
   return;
  }
@@ -253,7 +259,21 @@ $("auth").onsubmit=async e=>{e.preventDefault();if(busy)return;busy=true;
  await enterAccount(s);$("notice").textContent="로그인했습니다.";
  }catch(e){$("notice").textContent=e.message}finally{busy=false}
 };
-$("save").onclick=async()=>{try{await tutor({action:"connect",key:$("key").value.trim()});$("key").value="";aiReady=true;$("onboard").hidden=true;page();$("notice").textContent="가입 설정 완료. 다음 로그인부터 저장한 키를 사용합니다."}catch(e){$("notice").textContent=e.message}};
+async function updateKey(remove){
+ if(busy||!session)return;
+ busy=true;
+ const value=$("key").value.trim();
+ $("key").value="";
+ $("notice").textContent=remove?"연결 해제 중…":"키 확인 중…";
+ try{
+  await tutor(remove?{action:"disconnect"}:{action:"connect",key:value});
+  aiReady=!remove;page();
+  $("notice").textContent=remove?"이 계정에 저장한 키를 삭제했습니다.":"개인 API 키를 연결했습니다.";
+ }catch(e){$("notice").textContent=e.message}
+ finally{busy=false}
+}
+$("save").onclick=()=>updateKey(false);
+$("disconnect").onclick=()=>updateKey(true);
 $("logout").onclick=async()=>{
  if(busy)return;busy=true;
  try{

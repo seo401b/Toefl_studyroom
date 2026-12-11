@@ -9,8 +9,8 @@
 ## 운영자 배포
 
 1. Supabase 대상 프로젝트에서 supabase/studio.sql을 한 번 실행한다. 기존 v0.1 테이블과 독립된 추가 스키마다.
-2. 암호학적 난수 32바이트를 Base64로 인코딩해 STUDIO_ENCRYPTION_KEY라는 Edge Function Secret에 저장한다. Node 예시: node -e "console.log(require('node:crypto').randomBytes(32).toString('base64'))". 이 키를 저장소에 커밋하지 않고 안전하게 백업한다. 변경 시 기존 사용자 키를 다시 연결해야 한다.
-3. supabase/functions/tutor/index.ts를 tutor 함수로 배포한다. 기본 SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY가 함수 환경에 있어야 한다. 함수는 Supabase Auth /user에서 매 요청의 사용자를 검증한다.
+2. supabase/tutor_keys.sql을 적용한다. Vault에 생성된 암호화 키는 운영 중 유지한다.
+3. supabase/functions/tutor/index.ts를 tutor 함수로 배포한다. 기본 SUPABASE_URL, SUPABASE_ANON_KEY, SUPABASE_SERVICE_ROLE_KEY가 함수 환경에 있어야 한다. 함수는 Supabase Auth /user에서 매 요청의 사용자를 검증한다.
 4. Authentication에서 이메일 회원가입을 활성화하고 Site URL을 배포 주소로 지정한다. 확인 메일 발송용 SMTP를 운영 환경에 설정한다.
 5. docs/config.mjs에 프로젝트 URL과 publishable key만 넣고 GitHub Pages 배포 소스를 main /docs로 지정한다.
 6. 별도 계정으로 회원가입, 이메일 확인, 키 연결, 문항 생성, 녹음, 기록 재조회를 검증한다. API 사용료는 각 학습자 계정에 청구된다. 데모 기록은 해당 브라우저에만 보관한다. 계정 기록은 DB에 저장하며 새로고침 후 다시 로그인한다.
