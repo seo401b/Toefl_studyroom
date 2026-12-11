@@ -4,11 +4,27 @@ import {tasks,diagnostic} from "./tasks.mjs";
 const $=id=>document.getElementById(id);
 const local="studio-v2-demo";
 let session=null,records=[],recorder=null,stream=null,blob=null,playUrl="",active=0,isTest=false,busy=false;
-function readLocal(){try{return JSON.parse(localStorage.getItem(local)||"[]")}catch{return []}}
-function button(parent,label,fn){const b=document.createElement("button");b.textContent=label;b.onclick=async()=>{if(busy)return;busy=true;try{await fn()}catch(e){$("result").textContent=e.message}finally{busy=false}};parent.append(b);return b}
+const sections = [...new Set(tasks.map(task => task[0]))];
+const connected = Boolean(config.url && config.publishableKey);
+let view = 0;
+function readLocal(){
+ try {
+  const data = JSON.parse(localStorage.getItem(local) || "[]");
+  return Array.isArray(data) ? data.filter(row => row && tasks[row.task] && Number.isFinite(row.score)) : [];
+ } catch { return []; }
+}
+function go(path){
+ if(location.hash === "#" + path) page();
+ else location.hash = path;
+}
+function linkAction(parent, label, path){
+ return button(parent, label, () => go(path));
+}
+function button(parent,label,fn){const b=document.createElement("button");b.textContent=label;b.onclick=async()=>{if(busy)return;busy=true;try{await fn()}catch(e){$("result").textContent=e.message}finally{busy=false}};if(parent.id==="actions" && !["직접 유형 고르기","다른 유형 선택","유형 목록","진단 홈","학습실"].includes(label))b.classList.add("primary");parent.append(b);return b}
 let referenceObjectUrl="";
 let listeningPlayer=null, neuralWorker=null;
 function clear(){
+ view++;
  if(referenceObjectUrl)URL.revokeObjectURL(referenceObjectUrl);referenceObjectUrl="";
  listeningPlayer?.pause();listeningPlayer=null;
  neuralWorker?.terminate();neuralWorker=null;
@@ -36,63 +52,114 @@ function overview(){
  p.append(section,value);$("summary").append(p);
  }
 }
-function page(section){
- const path=location.hash.slice(1)||"home";
- if(section){library(section);return}
- clear();overview();const route=["home","library","profile"].includes(path)?path:"home";
- document.querySelectorAll("nav a").forEach(a=>{if(a.hash==="#"+route)a.setAttribute("aria-current","page");else a.removeAttribute("aria-current")});
- $("where").textContent={home:"학습 홈",library:"영역별 학습",profile:"마이페이지"}[route];
- if(route==="library"){library();return}
- if(route==="profile"){
- $("stage").textContent="My Studyroom";$("title").textContent="마이페이지";$("material").textContent=session?session.user.email:"이 기기에 저장한 체험 학습 기록";
- $("settings").hidden=false;$("guest").hidden=!!session;$("logout").hidden=!session;
- $("model").value=localStorage.getItem(modelSlot())||"gpt-4.1-mini";
- if(!records.length)$("choices").textContent="아직 푼 문제가 없어요.";
- for(const r of records.slice(-8).reverse()){const d=document.createElement("div");d.className="history";d.textContent=(tasks[r.task]?.[1]||"연습")+" · "+r.score+"%";$("choices").append(d)}
- return;
+function page(){
+ const [root, detail] = location.hash.slice(1).split("/");
+ const route = ["home","library","profile","practice","diagnostic"].includes(root) ? root : "home";
+ const menu = route === "practice" ? "library" : route === "diagnostic" ? "home" : route;
+ clear(); overview();
+ document.querySelectorAll("nav a").forEach(a => {
+  if(a.hash === "#" + menu) a.setAttribute("aria-current","page");
+  else a.removeAttribute("aria-current");
+ });
+ $("where").textContent = {home:"학습 홈",library:"영역별 학습",profile:"학습 기록"}[menu];
+ const i = Number(detail);
+ if ((route === "practice" || route === "diagnostic") && /^\d+$/.test(detail) && tasks[i] && (route !== "diagnostic" || diagnostic.includes(i))){
+  practice(i, route === "diagnostic"); return;
+ }
+ if(route === "library"){library(sections.includes(detail) ? detail : null); return}
+ if(route === "profile"){
+  $("stage").textContent="학습 기록"; $("title").textContent="지난 풀이 돌아보기";
+  $("material").textContent=session ? session.user.email : "이 브라우저에 저장된 풀이와 피드백을 다시 볼 수 있어요.";
+  $("settings").hidden=!connected; $("guest").hidden=!!session; $("logout").hidden=!session;
+  if(connected) $("model").value=localStorage.getItem(modelSlot())||"gpt-4.1-mini";
+  if(!records.length) $("choices").textContent="첫 문제를 풀면 이곳에 결과가 쌓여요.";
+  for(const row of records.slice().reverse()){
+   const item=document.createElement("details"), label=document.createElement("summary"), note=document.createElement("p");
+   item.className="history"; label.textContent=tasks[row.task][1]+" · "+row.score+"%";
+   note.textContent=row.feedback||"저장된 피드백이 없습니다.";
+   item.append(label,note);linkAction(item,"이 유형 연습","practice/"+row.task);$("choices").append(item);
+  }
+  linkAction($("actions"),"영역별 학습 열기","library");return;
  }
  home();
 }
 function library(section){
- clear();overview();$("stage").textContent="Practice library";$("title").textContent=section||"영역별 학습";$("material").textContent=section?"연습할 문제 유형을 선택하세요.":"공부할 영역을 선택하세요.";$("choices").className="library";
- if(section){tasks.forEach((t,i)=>{if(t[0]===section)button($("choices"),t[1],()=>practice(i,false))});button($("actions"),"영역 목록",()=>library());return}
- for(const name of ["Reading","Listening","Writing","Speaking"]){const b=button($("choices"),name,()=>library(name));const sub=document.createElement("small");sub.textContent=tasks.filter(t=>t[0]===name).length+"개 유형";b.append(sub)}
+ $("stage").textContent="연습 문제";
+ $("title").textContent=section||"영역별 학습";
+ $("material").textContent=section?"연습할 문제 유형을 선택하세요.":"네 영역의 12가지 문제 유형에서 골라 보세요.";
+ $("choices").className="library";
+ if(section){
+  tasks.forEach(([group,name],i)=>{if(group===section)linkAction($("choices"),name,"practice/"+i)});
+  linkAction($("actions"),"전체 영역 보기","library");return;
+ }
+ for(const name of sections){
+  const card=linkAction($("choices"),name,"library/"+name),sub=document.createElement("small");
+  sub.textContent=tasks.filter(t=>t[0]===name).length+"개 유형 · "+records.filter(r=>tasks[r.task][0]===name).length+"회 연습";
+  card.append(sub);
+ }
 }
-window.addEventListener("hashchange",()=>page());
-document.querySelectorAll('a[href^="#"]').forEach(a=>a.addEventListener("click",()=>{if(location.hash===a.hash)page()}));
+window.addEventListener("hashchange",()=>{page();$("title").focus()});
+document.querySelector(".skip").onclick=e=>{e.preventDefault();$("main").focus()};
 $("model").onchange=()=>localStorage.setItem(modelSlot(),$("model").value);
-
-function home(section){
- clear();overview();if(section){library(section);return}isTest=false;const done=new Set(records.filter(r=>r.diagnostic).map(r=>r.task));const pending=diagnostic.find(i=>!done.has(i));
- if(pending!==undefined){$("stage").textContent="첫 방문 진단 · "+done.size+" / 4";$("title").textContent="네 영역을 한 문제씩 풀어보세요";$("material").textContent="짧은 진단으로 먼저 연습할 영역을 추천합니다.";button($("actions"),"진단 이어가기",()=>practice(pending,true));return}
- $("stage").textContent="학습실";$("title").textContent=section||"오늘 공부할 영역";
- const averages=[...new Set(tasks.map(t=>t[0]))].map(s=>{const a=records.filter(r=>tasks[r.task]?.[0]===s);return [s,Math.round(a.reduce((n,r)=>n+r.score,0)/a.length)]}).sort((a,b)=>a[1]-b[1]);
- $("material").textContent="우선 연습 추천 · "+averages[0][0]+"\n"+averages.map(([s,n])=>s+" "+n+"%").join("  ·  ");
- if(section){tasks.forEach((t,i)=>{if(t[0]===section)button($("choices"),t[1],()=>practice(i,false))});button($("actions"),"전체 영역",()=>home())}
- else for(const s of ["Writing","Speaking","Listening","Reading"])button($("choices"),s,()=>home(s));
+function home(){
+ const done=new Set(records.filter(r=>r.diagnostic).map(r=>r.task));
+ const pending=diagnostic.find(i=>!done.has(i));
+ if(pending!==undefined){
+  $("stage").textContent="시작 진단 · "+diagnostic.filter(i=>done.has(i)).length+" / "+diagnostic.length;
+  $("title").textContent="네 영역을 한 문제씩 풀어보세요";
+  $("material").textContent="읽기, 듣기, 문장 배열, 따라 말하기를 마치면 먼저 연습할 문제를 추천해요.";
+  const list=document.createElement("ol");list.className="steps";
+  for(const i of diagnostic){
+   const li=document.createElement("li");
+   li.textContent=tasks[i][0]+" · "+(done.has(i)?"완료":i===pending?"다음 문제":"예정");
+   if(i===pending)li.setAttribute("aria-current","step");list.append(li);
+  }
+  $("choices").append(list);
+  linkAction($("actions"),done.size?"진단 이어가기":"첫 진단 시작","diagnostic/"+pending);
+ }else{
+  const averages=sections.map(section=>{
+   const rows=records.filter(r=>tasks[r.task][0]===section);
+   return {section,average:rows.reduce((sum,row)=>sum+row.score,0)/rows.length};
+  }).sort((a,b)=>a.average-b.average);
+  const weak=averages[0];
+  const recent=new Map(records.map(r=>[r.task,r.score]));
+  const candidates=tasks.map((t,i)=>i).filter(i=>tasks[i][0]===weak.section);
+  candidates.sort((a,b)=>(recent.get(a)??-1)-(recent.get(b)??-1));
+  const next=candidates[0];
+  $("stage").textContent="오늘의 추천 · "+weak.section;
+  $("title").textContent=tasks[next][1];
+  $("material").textContent=weak.section+"의 평균 연습 점수가 "+Math.round(weak.average)+"%로 가장 낮아요. "+(recent.has(next)?"이 유형을 다시 연습해 보세요.":"아직 풀지 않은 이 유형부터 시작해 보세요.");
+  linkAction($("actions"),"추천 문제 풀기","practice/"+next);
+ }
+ linkAction($("actions"),"직접 유형 고르기","library");
 }
 async function practice(i,test){
- clear();isTest=test;active=i;
+ const started=view;isTest=test;active=i;
  const [section,name,kind,base,answer,...distractors]=tasks[i];
  $("stage").textContent=test?"실력 진단 · "+(diagnostic.indexOf(i)+1)+" / 4":section;
  $("title").textContent=name;let q={prompt:base,answer,options:[answer,...distractors]};
  if(!test&&session){$("material").textContent="최근 풀이에 맞춰 문제를 생성하고 있어요.";
  try{q=await tutor({action:"generate",task:name,sample:base,history:records.slice(-8).map(r=>({task:tasks[r.task]?.[1],score:r.score,feedback:r.feedback?.slice(0,350)}))});
+ if(started!==view)return;
  if(typeof q.prompt!=="string"||typeof q.answer!=="string"||(["mc","listen"].includes(kind)&&(!Array.isArray(q.options)||!q.options.includes(q.answer))))throw Error("문항 형식을 확인할 수 없습니다.");
- }catch(e){$("result").textContent=e.message;button($("actions"),"다시 시도",()=>practice(i,false));button($("actions"),"학습실",()=>home());return}}
+ }catch(e){if(started!==view)return;$("result").textContent=e.message;button($("actions"),"다시 시도",()=>go("practice/"+i));button($("actions"),"학습실",()=>go("home"));return}}
  const spoken=["listen","repeat","speak"].includes(kind);
  $("material").textContent=spoken?(kind==="repeat"?"기준 음성을 듣고 그대로 따라 말하세요. 녹음 종료를 누르면 발음·억양·리듬을 자동 비교합니다.":kind==="speak"?"인터뷰 질문을 듣고 영어로 답하세요.":"듣고 알맞은 답을 고르세요."):q.prompt;
  if(spoken)audioControl(i,q.prompt,test||!session);
  let getAnswer;let textInput;
- if(["listen","mc"].includes(kind)){let selected="";for(const value of shuffle(q.options)){const b=button($("choices"),value,()=>{selected=value;for(const x of $("choices").children)x.setAttribute("aria-pressed",String(x===b))});}getAnswer=()=>selected}
- else if(kind==="order"){let order=[];const line=document.createElement("p");$("choices").append(line);for(const token of shuffle(q.answer.split(/\s+/))){const b=button($("choices"),token,()=>{order.push(token);b.disabled=true;line.textContent=order.join(" ")})}button($("choices"),"다시 배열",()=>{order=[];line.textContent="";$("choices").querySelectorAll("button").forEach(b=>b.disabled=false)});getAnswer=()=>order.join(" ")}
+ if(["listen","mc"].includes(kind)){let selected="";$("choices").className="answers";for(const value of shuffle(q.options)){const b=button($("choices"),value,()=>{selected=value;for(const x of $("choices").children)x.setAttribute("aria-pressed",String(x===b))});b.setAttribute("aria-pressed","false");}getAnswer=()=>selected}
+ else if(kind==="order"){let order=[];const line=document.createElement("p");line.className="sentence";line.textContent="단어를 선택해 문장을 완성하세요.";$("choices").append(line);for(const token of shuffle(q.answer.split(/\s+/))){const b=button($("choices"),token,()=>{order.push(token);b.disabled=true;line.textContent=order.join(" ")})}button($("choices"),"다시 배열",()=>{order=[];line.textContent="";$("choices").querySelectorAll("button").forEach(b=>b.disabled=false)});getAnswer=()=>order.join(" ")}
  else if(kind==="repeat"){getAnswer=()=>"";}
  else{textInput=document.createElement("textarea");textInput.rows=kind==="write"?8:3;textInput.placeholder=kind==="words"?"빠진 철자를 순서대로 / 로 구분":"영어 답안 또는 녹음 전사";textInput.setAttribute("aria-label","영어 답안");$("choices").append(textInput);getAnswer=()=>textInput.value.trim()}
  if(["speak","repeat"].includes(kind)){
  const mic=button($("media"),"● 녹음 시작",async()=>{
  if(recorder?.state==="recording"){recorder.stop();mic.textContent="● 다시 녹음";return}
- if(kind==="repeat"&&!listeningPlayer?.src)throw Error("먼저 기준 음성을 생성하고 들어보세요.");listeningPlayer?.pause();window.speechSynthesis?.cancel();player.pause();blob=null;
- stream=await navigator.mediaDevices.getUserMedia({audio:true});const current=new MediaRecorder(stream),chunks=[];recorder=current;const tracks=stream.getTracks();current.ondataavailable=e=>chunks.push(e.data);
+ if(kind==="repeat"&&(!listeningPlayer?.src||listeningPlayer.error))throw Error("먼저 기준 음성을 생성하고 들어보세요.");listeningPlayer?.pause();window.speechSynthesis?.cancel();player.pause();blob=null;
+ if(!navigator.mediaDevices?.getUserMedia || !window.MediaRecorder)throw Error("녹음을 지원하는 브라우저에서 이 페이지를 열어 주세요.");
+ let acquired;
+ try{acquired=await navigator.mediaDevices.getUserMedia({audio:true})}catch(e){throw Error(e.name==="NotAllowedError"?"마이크 사용을 허용한 뒤 다시 녹음하세요.":"마이크 연결 상태를 확인하고 다시 시도하세요.")}
+ if(started!==view){acquired.getTracks().forEach(t=>t.stop());return}
+ stream=acquired;const current=new MediaRecorder(stream),chunks=[];recorder=current;const tracks=stream.getTracks();current.ondataavailable=e=>chunks.push(e.data);
  current.onstop=async()=>{tracks.forEach(t=>t.stop());if(recorder!==current)return;blob=new Blob(chunks,{type:current.mimeType});if(playUrl)URL.revokeObjectURL(playUrl);playUrl=URL.createObjectURL(blob);player.src=playUrl;player.hidden=false;
  if(kind==="repeat"){
  const recording=blob,source=listeningPlayer.src;mic.disabled=true;$("result").textContent="기준 음성과 발음·억양·리듬을 비교하고 있어요…";
@@ -103,7 +170,7 @@ async function practice(i,test){
  };current.start();mic.textContent="■ 녹음 종료"});
  const player=document.createElement("audio");player.controls=true;player.hidden=true;$("media").append(player);
  }
- if(!test)button($("actions"),"학습실",()=>home(section));
+ linkAction($("actions"),test?"진단 홈":"유형 목록",test?"home":"library/"+section);
  if(kind!=="repeat")button($("actions"),"답안 제출",async()=>{
  if(recorder?.state==="recording")throw Error("먼저 녹음을 종료하세요.");
  let response=getAnswer();if(blob&&session){const form=new FormData();form.set("audio",blob,blob.type.includes("mp4")?"answer.mp4":"answer.webm");response=(await tutor(form)).text;textInput.value=response}
@@ -114,7 +181,14 @@ async function practice(i,test){
  else{const actual=kind==="words"?response.split("/").map(norm):[norm(response)],expected=kind==="words"?q.answer.split("/").map(norm):[norm(q.answer)];score=Math.round(100*expected.filter((v,j)=>v===actual[j]).length/Math.max(expected.length,actual.length));feedback="정답 · "+q.answer+"\n내 답 · "+response}
  await finish(score,feedback);
  });
- async function finish(score,feedback){const row={id:crypto.randomUUID(),task:i,score,feedback,diagnostic:test};if(session)await api("/rest/v1/studio_progress",row);records.push(row);overview();if(!session)localStorage.setItem(local,JSON.stringify(records));$("choices").replaceChildren();$("actions").replaceChildren();$("result").textContent=score+"%\n"+feedback;button($("actions"),test?"진단 계속":"같은 유형 다시 연습",()=>test?home():practice(i,false));if(!test)button($("actions"),"영역 선택",()=>home())}
+ async function finish(score,feedback){if(started!==view)return;const row={id:crypto.randomUUID(),task:i,score,feedback,diagnostic:test};if(session)await api("/rest/v1/studio_progress",row);records.push(row);overview();if(!session)localStorage.setItem(local,JSON.stringify(records));if(started!==view)return;$("choices").replaceChildren();$("actions").replaceChildren();$("result").textContent=score+"%\n"+feedback;if(test){
+ const next=diagnostic.find(n=>!records.some(r=>r.task===n&&r.diagnostic));
+ linkAction($("actions"),next===undefined?"추천 학습 보기":"다음 진단 문제",next===undefined?"home":"diagnostic/"+next);
+ }else{
+ linkAction($("actions"),"같은 유형 다시 연습","practice/"+i);
+ linkAction($("actions"),"다른 유형 선택","library/"+section);
+ }
+ if(spoken){const details=document.createElement("details"),label=document.createElement("summary"),script=document.createElement("p");label.textContent="영어 스크립트 보기";script.lang="en";script.textContent=q.prompt;details.append(label,script);$("choices").append(details)}}
 }
 function audioControl(index,script,isSample){
  const audio=document.createElement("audio");audio.controls=true;listeningPlayer=audio;
