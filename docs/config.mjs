@@ -1,2 +1,5 @@
-// Public configuration only. Never put an OpenAI key or service_role key here.
-export const config = { url: "", publishableKey: "" };
+export const config = {
+  "url": "https://cuoydigfflcwajojcqmm.supabase.co",
+  "publishableKey": "sb_publishable_aAqJqslFbfiex-UOqcOUyw_UJx3aDkB",
+  "tutorEnabled": false
+};

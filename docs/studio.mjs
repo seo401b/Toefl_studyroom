@@ -1,12 +1,35 @@
 import {assess} from "./pronunciation.mjs";
-import {config} from "./config.mjs";
+import {config} from "./config.mjs?v=6";
 import {tasks,diagnostic} from "./tasks.mjs";
 const $=id=>document.getElementById(id);
 const local="studio-v2-demo";
 let session=null,records=[],recorder=null,stream=null,blob=null,playUrl="",active=0,isTest=false,busy=false;
 const sections = [...new Set(tasks.map(task => task[0]))];
 const connected = Boolean(config.url && config.publishableKey);
-let view = 0;
+let view=0, aiReady=false, refreshing=null;
+const sessionSlot="studyroom-auth-v1";
+function setSession(value){
+ session=value;
+ if(value)sessionStorage.setItem(sessionSlot,JSON.stringify(value));
+ else sessionStorage.removeItem(sessionSlot);
+ $("identity").textContent=value?"내 계정":"로그인 / 회원가입";
+}
+async function refreshSession(){
+ if(!session || session.expires_at>Date.now()/1000+60)return;
+ if(!refreshing){
+  refreshing=api("/auth/v1/token?grant_type=refresh_token",{refresh_token:session.refresh_token})
+   .then(setSession).finally(()=>{refreshing=null});
+ }
+ await refreshing;
+}
+async function enterAccount(value){
+ setSession(value);records=[];aiReady=false;
+ records=(await api("/rest/v1/studio_progress?select=*&order=created_at.desc&limit=1000",null,"GET")).reverse();
+ if(config.tutorEnabled){
+  const status=await tutor({action:"status"});aiReady=Boolean(status.connected);$("onboard").hidden=aiReady;
+ }
+ page();
+}
 function readLocal(){
  try {
   const data = JSON.parse(localStorage.getItem(local) || "[]");
@@ -37,6 +60,7 @@ function shuffle(array){const a=[...array];for(let i=a.length-1;i>0;i--){const j
 const norm=s=>s.toLowerCase().trim().replace(/[.?!]+$/,"").replace(/\s+/g," ");
 async function api(path,body,method="POST"){
  if(!config.url||!config.publishableKey)throw Error("현재 체험 모드입니다. 운영자가 Supabase 프로젝트를 연결하면 계정을 사용할 수 있습니다.");
+ if(!path.startsWith("/auth/v1/token")&&!path.startsWith("/auth/v1/signup"))await refreshSession();
  const multipart=body instanceof FormData;
  const r=await fetch(config.url+path,{method,headers:{apikey:config.publishableKey,...(session?{Authorization:"Bearer "+session.access_token}:{}),...(!multipart?{"Content-Type":"application/json"}:{})},...(body?{body:multipart?body:JSON.stringify(body)}:{})});
  const data=await r.json().catch(()=>null);if(!r.ok)throw Error(data?.error_description||data?.msg||data?.error||"연결 실패");return data;
@@ -54,23 +78,34 @@ function overview(){
 }
 function page(){
  const [root, detail] = location.hash.slice(1).split("/");
- const route = ["home","library","profile","practice","diagnostic"].includes(root) ? root : "home";
+ const route = ["home","library","profile","account","practice","diagnostic"].includes(root) ? root : "home";
  const menu = route === "practice" ? "library" : route === "diagnostic" ? "home" : route;
  clear(); overview();
  document.querySelectorAll("nav a").forEach(a => {
   if(a.hash === "#" + menu) a.setAttribute("aria-current","page");
   else a.removeAttribute("aria-current");
  });
- $("where").textContent = {home:"학습 홈",library:"영역별 학습",profile:"학습 기록"}[menu];
+ $("where").textContent = {home:"학습 홈",library:"영역별 학습",profile:"학습 기록",account:"계정"}[menu];
  const i = Number(detail);
  if ((route === "practice" || route === "diagnostic") && /^\d+$/.test(detail) && tasks[i] && (route !== "diagnostic" || diagnostic.includes(i))){
   practice(i, route === "diagnostic"); return;
  }
  if(route === "library"){library(sections.includes(detail) ? detail : null); return}
+ if(route==="account"){
+  $("stage").textContent="Studyroom 계정";
+  $("title").textContent=session?"내 계정":"로그인 및 회원가입";
+  $("material").textContent=session?session.user.email:"이메일로 가입하면 여러 기기에서 학습 기록을 확인할 수 있어요.";
+  $("settings").hidden=false;
+  $("guest").hidden=Boolean(session);
+  $("logout").hidden=!session;
+  $("aiSettings").hidden=!aiReady;
+  if(session)linkAction($("actions"),"내 학습 기록","profile");
+  return;
+ }
  if(route === "profile"){
   $("stage").textContent="학습 기록"; $("title").textContent="지난 풀이 돌아보기";
   $("material").textContent=session ? session.user.email : "이 브라우저에 저장된 풀이와 피드백을 다시 볼 수 있어요.";
-  $("settings").hidden=!connected; $("guest").hidden=!!session; $("logout").hidden=!session;
+
   if(connected) $("model").value=localStorage.getItem(modelSlot())||"gpt-4.1-mini";
   if(!records.length) $("choices").textContent="첫 문제를 풀면 이곳에 결과가 쌓여요.";
   for(const row of records.slice().reverse()){
@@ -138,14 +173,14 @@ async function practice(i,test){
  const [section,name,kind,base,answer,...distractors]=tasks[i];
  $("stage").textContent=test?"실력 진단 · "+(diagnostic.indexOf(i)+1)+" / 4":section;
  $("title").textContent=name;let q={prompt:base,answer,options:[answer,...distractors]};
- if(!test&&session){$("material").textContent="최근 풀이에 맞춰 문제를 생성하고 있어요.";
+ if(!test&&aiReady){$("material").textContent="최근 풀이에 맞춰 문제를 생성하고 있어요.";
  try{q=await tutor({action:"generate",task:name,sample:base,history:records.slice(-8).map(r=>({task:tasks[r.task]?.[1],score:r.score,feedback:r.feedback?.slice(0,350)}))});
  if(started!==view)return;
  if(typeof q.prompt!=="string"||typeof q.answer!=="string"||(["mc","listen"].includes(kind)&&(!Array.isArray(q.options)||!q.options.includes(q.answer))))throw Error("문항 형식을 확인할 수 없습니다.");
  }catch(e){if(started!==view)return;$("result").textContent=e.message;button($("actions"),"다시 시도",()=>go("practice/"+i));button($("actions"),"학습실",()=>go("home"));return}}
  const spoken=["listen","repeat","speak"].includes(kind);
  $("material").textContent=spoken?(kind==="repeat"?"기준 음성을 듣고 그대로 따라 말하세요. 녹음 종료를 누르면 발음·억양·리듬을 자동 비교합니다.":kind==="speak"?"인터뷰 질문을 듣고 영어로 답하세요.":"듣고 알맞은 답을 고르세요."):q.prompt;
- if(spoken)audioControl(i,q.prompt,test||!session);
+ if(spoken)audioControl(i,q.prompt,test||!aiReady);
  let getAnswer;let textInput;
  if(["listen","mc"].includes(kind)){let selected="";$("choices").className="answers";for(const value of shuffle(q.options)){const b=button($("choices"),value,()=>{selected=value;for(const x of $("choices").children)x.setAttribute("aria-pressed",String(x===b))});b.setAttribute("aria-pressed","false");}getAnswer=()=>selected}
  else if(kind==="order"){let order=[];const line=document.createElement("p");line.className="sentence";line.textContent="단어를 선택해 문장을 완성하세요.";$("choices").append(line);for(const token of shuffle(q.answer.split(/\s+/))){const b=button($("choices"),token,()=>{order.push(token);b.disabled=true;line.textContent=order.join(" ")})}button($("choices"),"다시 배열",()=>{order=[];line.textContent="";$("choices").querySelectorAll("button").forEach(b=>b.disabled=false)});getAnswer=()=>order.join(" ")}
@@ -173,10 +208,10 @@ async function practice(i,test){
  linkAction($("actions"),test?"진단 홈":"유형 목록",test?"home":"library/"+section);
  if(kind!=="repeat")button($("actions"),"답안 제출",async()=>{
  if(recorder?.state==="recording")throw Error("먼저 녹음을 종료하세요.");
- let response=getAnswer();if(blob&&session){const form=new FormData();form.set("audio",blob,blob.type.includes("mp4")?"answer.mp4":"answer.webm");response=(await tutor(form)).text;textInput.value=response}
+ let response=getAnswer();if(blob&&aiReady){const form=new FormData();form.set("audio",blob,blob.type.includes("mp4")?"answer.mp4":"answer.webm");response=(await tutor(form)).text;textInput.value=response}
  if(!response&&!blob)throw Error("답안을 입력하거나 녹음하세요.");
  let score,feedback;
- if(["write","speak","repeat"].includes(kind)&&session){const r=await tutor({action:"grade",task:name,prompt:q.prompt,criteria:q.answer,response});if(!Number.isFinite(r.score)||typeof r.feedback!=="string")throw Error("첨삭 결과를 다시 요청하세요.");score=Math.max(0,Math.min(100,Math.round(r.score)));feedback=r.feedback}
+ if(["write","speak","repeat"].includes(kind)&&aiReady){const r=await tutor({action:"grade",task:name,prompt:q.prompt,criteria:q.answer,response});if(!Number.isFinite(r.score)||typeof r.feedback!=="string")throw Error("첨삭 결과를 다시 요청하세요.");score=Math.max(0,Math.min(100,Math.round(r.score)));feedback=r.feedback}
  else if(["write","speak","repeat"].includes(kind)){const target=kind==="repeat"?q.prompt:q.answer;$("material").textContent+="\n\n자기 평가 기준\n"+target;$("actions").replaceChildren();for(const [label,n] of [["연습 필요",25],["부분 달성",60],["달성",100]])button($("actions"),label,()=>finish(n,"자기 평가 · "+target));return}
  else{const actual=kind==="words"?response.split("/").map(norm):[norm(response)],expected=kind==="words"?q.answer.split("/").map(norm):[norm(q.answer)];score=Math.round(100*expected.filter((v,j)=>v===actual[j]).length/Math.max(expected.length,actual.length));feedback="정답 · "+q.answer+"\n내 답 · "+response}
  await finish(score,feedback);
@@ -212,14 +247,32 @@ let signup=false;
 $("switchMode").onclick=()=>{signup=!signup;$("authTitle").textContent=signup?"회원가입":"로그인";$("authSubmit").textContent=signup?"이메일로 가입":"로그인";$("switchMode").textContent=signup?"기존 계정 로그인":"새 계정 만들기";$("pass").autocomplete=signup?"new-password":"current-password"};
 $("auth").onsubmit=async e=>{e.preventDefault();if(busy)return;busy=true;
  try{
- const s=await api(signup?"/auth/v1/signup":"/auth/v1/token?grant_type=password",{email:$("email").value.trim(),password:$("pass").value});
+ const s=await api(signup?"/auth/v1/signup?redirect_to="+encodeURIComponent(location.origin+location.pathname):"/auth/v1/token?grant_type=password",{email:$("email").value.trim(),password:$("pass").value});
  $("pass").value="";
- if(!s.access_token){if(signup)$("switchMode").click();$("notice").textContent="이메일 확인 후 로그인하면 첫 설정이 이어집니다.";return}
- session=s;$("identity").textContent="회원";records=(await api("/rest/v1/studio_progress?select=*&order=created_at.desc&limit=1000",null,"GET")).reverse();
- page();const status=await tutor({action:"status"});$("onboard").hidden=status.connected;$("notice").textContent=status.connected?"로그인했습니다.":"가입 마지막 단계에서 개인 키를 한 번 연결하세요.";
+ if(!s.access_token){if(signup)$("switchMode").click();$("notice").textContent="가입 확인 메일의 링크를 연 뒤 이메일과 비밀번호로 로그인하세요.";return}
+ await enterAccount(s);$("notice").textContent="로그인했습니다.";
  }catch(e){$("notice").textContent=e.message}finally{busy=false}
 };
-$("save").onclick=async()=>{try{await tutor({action:"connect",key:$("key").value.trim()});$("key").value="";$("onboard").hidden=true;$("notice").textContent="가입 설정 완료. 다음 로그인부터 저장한 키를 사용합니다."}catch(e){$("notice").textContent=e.message}};
-$("logout").onclick=()=>{session=null;records=readLocal();$("key").value="";$("onboard").hidden=true;$("identity").textContent="게스트";$("notice").textContent="로그아웃했습니다.";page()};
-if(!config.url||!config.publishableKey){$("auth").querySelectorAll("input,button").forEach(el=>el.disabled=true);$("switchMode").disabled=true;$("notice").textContent="현재 체험 모드입니다. 계정 서비스 연결 후 가입할 수 있습니다."}
-records=readLocal();page();
+$("save").onclick=async()=>{try{await tutor({action:"connect",key:$("key").value.trim()});$("key").value="";aiReady=true;$("onboard").hidden=true;page();$("notice").textContent="가입 설정 완료. 다음 로그인부터 저장한 키를 사용합니다."}catch(e){$("notice").textContent=e.message}};
+$("logout").onclick=async()=>{
+ if(busy)return;busy=true;
+ try{
+  await api("/auth/v1/logout?scope=local");
+  setSession(null);aiReady=false;records=readLocal();$("key").value="";$("onboard").hidden=true;
+  $("notice").textContent="로그아웃했습니다.";page();
+ }catch(e){$("notice").textContent=e.message}finally{busy=false}
+};
+async function start(){
+ records=readLocal();
+ const fragment=new URLSearchParams(location.hash.slice(1));
+ if(fragment.has("access_token")||fragment.has("error_description")){
+  history.replaceState(null,"",location.pathname+location.search+"#account");
+  $("notice").textContent=fragment.has("error_description")?"이메일 확인 링크가 만료되었거나 유효하지 않습니다.":"이메일 확인이 완료되었습니다. 로그인하세요.";
+ }
+ try{
+  const saved=JSON.parse(sessionStorage.getItem(sessionSlot)||"null");
+  if(saved){await enterAccount(saved);return}
+ }catch(e){setSession(null);aiReady=false;records=readLocal();$("notice").textContent="계정 기록을 불러오지 못했습니다. 다시 로그인하세요."}
+ page();
+}
+start();
