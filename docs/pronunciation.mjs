@@ -59,7 +59,12 @@ export function compare(reference,recording){
  if(count<6)invalid();
  const pct=x=>Math.round(100*clip(x,0,1)),sound=pct(Math.exp(-spectral/pairs.length)),tone=pct(Math.exp(-delta/count/7)),rhythm=pct(Math.exp(-Math.abs(Math.log(ratio))-3*timing/pairs.length));
  const tip=sound<=tone&&sound<=rhythm?"기준 음성을 짧게 끊어 듣고 모음의 길이와 끝 자음을 따라 말해 보세요.":tone<=rhythm?"문장에서 목소리가 올라갔다 내려오는 부분을 먼저 흥얼거린 뒤 단어를 붙여 보세요.":ratio>1?"길게 늘어진 부분과 중간 쉼을 줄여 다시 말해 보세요.":"단어를 서두르지 말고 기준 음성의 쉼과 박자를 따라가 보세요.";
- return {score:Math.round(.45*sound+.30*tone+.25*rhythm),feedback:"발음 유사도(소리 패턴) "+sound+" · 억양 "+tone+" · 리듬 "+rhythm+"\n기준 "+(a.length*.02).toFixed(1)+"초 / 내 발화 "+(b.length*.02).toFixed(1)+"초\n"+tip+"\nAI 기준 음성과 비교한 연습 지표입니다. 단어별 정오나 공식 TOEFL 점수를 나타내지 않습니다."};
+ const feedback="발음 유사도(소리 패턴) "+sound+" · 억양 "+tone+" · 리듬 "+rhythm+"\n기준 "+(a.length*.02).toFixed(1)+"초 / 내 발화 "+(b.length*.02).toFixed(1)+"초\n"+tip+"\nAI 기준 음성과 비교한 연습 지표입니다. 단어별 정오나 공식 TOEFL 점수를 나타내지 않습니다.";
+ return {
+  score:Math.round(.45*sound+.30*tone+.25*rhythm),
+  feedback,
+  metrics:{values:{"발음 유사도":sound,"억양":tone,"리듬":rhythm},detail:feedback.slice(feedback.indexOf("\n")+1)}
+ };
 }
 export async function assess(url,blob){
  const r=await fetch(url);if(!r.ok)throw Error("기준 음성을 불러올 수 없습니다.");

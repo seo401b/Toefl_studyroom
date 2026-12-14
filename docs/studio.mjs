@@ -1,5 +1,5 @@
-import {repeatAttempt} from "./repeat.mjs";
-import {assess} from "./pronunciation.mjs";
+import {repeatAttempt} from "./repeat.mjs?v=9";
+import {assess} from "./pronunciation.mjs?v=9";
 import {config} from "./config.mjs?v=7";
 import {tasks,diagnostic} from "./tasks.mjs";
 const $=id=>document.getElementById(id);
@@ -184,20 +184,26 @@ async function practice(i,test){
  if(kind==="repeat" && !test && aiReady){
   try{
    neuralWorker=new Worker(new URL("./voice.mjs?v=2",import.meta.url),{type:"module"});
-   neuralWorker.postMessage({warm:true});
+   const warming = neuralWorker;
+   warming.onerror = () => {
+    if(neuralWorker===warming){warming.terminate();neuralWorker=null;}
+   };
+   warming.postMessage({warm:true});
   }catch{neuralWorker=null;}
   $("media").classList.add("preparing-repeat");
+  $("media").textContent="문제와 음성 모델을 함께 준비하고 있어요.";
  }
  $("title").textContent=name;let q={prompt:base,answer,options:[answer,...distractors]};
  if(!test&&aiReady){$("material").textContent="최근 풀이에 맞춰 문제를 생성하고 있어요.";
  try{q=await tutor({action:"generate",task:name,sample:base,history:records.slice(-8).map(r=>({task:tasks[r.task]?.[1],score:r.score,feedback:r.feedback?.slice(0,350)}))});
  if(started!==view)return;
  if(typeof q.prompt!=="string"||typeof q.answer!=="string"||(["mc","listen"].includes(kind)&&(!Array.isArray(q.options)||!q.options.includes(q.answer))))throw Error("문항 형식을 확인할 수 없습니다.");
- }catch(e){if(started!==view)return;$("media").classList.remove("preparing-repeat");neuralWorker?.terminate();neuralWorker=null;$("result").textContent=e.message;button($("actions"),"다시 시도",()=>go("practice/"+i));button($("actions"),"학습실",()=>go("home"));return}}
+ }catch(e){if(started!==view)return;$("media").classList.remove("preparing-repeat");$("media").replaceChildren();neuralWorker?.terminate();neuralWorker=null;$("result").textContent=e.message;button($("actions"),"다시 시도",()=>go("practice/"+i));button($("actions"),"학습실",()=>go("home"));return}}
  const spoken=["listen","repeat","speak"].includes(kind);
  $("material").textContent=spoken?(kind==="repeat"?"기준 음성을 듣고 그대로 따라 말하세요. 녹음 종료를 누르면 발음·억양·리듬을 자동 비교합니다.":kind==="speak"?"인터뷰 질문을 듣고 영어로 답하세요.":"듣고 알맞은 답을 고르세요."):q.prompt;
  if(kind==="repeat"){
   $("media").classList.remove("preparing-repeat");
+  $("media").replaceChildren();
   $("material").textContent="한 번 듣고 그대로 따라 말하세요.";
   const preparedWorker=neuralWorker;neuralWorker=null;
   closeRepeat=repeatAttempt({panel:$("media"),sample:test||!aiReady?"./audio/"+i+".mp3":null,sentence:q.prompt,preparedWorker,assess,finish});
@@ -233,14 +239,64 @@ async function practice(i,test){
  else{const actual=kind==="words"?response.split("/").map(norm):[norm(response)],expected=kind==="words"?q.answer.split("/").map(norm):[norm(q.answer)];score=Math.round(100*expected.filter((v,j)=>v===actual[j]).length/Math.max(expected.length,actual.length));feedback="정답 · "+q.answer+"\n내 답 · "+response}
  await finish(score,feedback);
  });
- async function finish(score,feedback){if(started!==view)return;$("result").textContent=score+"%\n"+feedback;const row={id:crypto.randomUUID(),task:i,score,feedback,diagnostic:test};if(session)await api("/rest/v1/studio_progress",row);records.push(row);overview();if(!session)localStorage.setItem(local,JSON.stringify(records));if(started!==view)return;$("choices").replaceChildren();$("actions").replaceChildren();$("result").textContent=score+"%\n"+feedback;if(test){
- const next=diagnostic.find(n=>!records.some(r=>r.task===n&&r.diagnostic));
- linkAction($("actions"),next===undefined?"추천 학습 보기":"다음 진단 문제",next===undefined?"home":"diagnostic/"+next);
- }else{
- linkAction($("actions"),"같은 유형 다시 연습","practice/"+i);
- linkAction($("actions"),"다른 유형 선택","library/"+section);
+ async function finish(score,feedback,metrics){
+  if(started!==view)return;
+  const row={id:crypto.randomUUID(),task:i,score,feedback,diagnostic:test};
+  const account=session?.user.id;
+  $("choices").replaceChildren();
+  $("actions").replaceChildren();
+  if(metrics){
+   const heading=document.createElement("strong");
+   heading.textContent="종합 유사도 "+score+"%";
+   const grid=document.createElement("span");
+   grid.className="repeat-metrics";
+   for(const [label,value] of Object.entries(metrics.values)){
+    const item=document.createElement("span");
+    const number=document.createElement("b");
+    number.textContent=value+"%";
+    item.append(label,number);
+    grid.append(item);
+   }
+   $("result").replaceChildren(heading,grid,metrics.detail);
+  }else{
+   $("result").textContent=score+"%\n"+feedback;
+  }
+  if(spoken){
+   const details=document.createElement("details");
+   const label=document.createElement("summary");
+   const script=document.createElement("p");
+   label.textContent="영어 원문 보기";
+   script.lang="en";
+   script.textContent=q.prompt;
+   details.append(label,script);
+   $("choices").append(details);
+  }
+  if(!test){
+   linkAction($("actions"),"같은 유형 다시 연습","practice/"+i);
+   linkAction($("actions"),"다른 유형 선택","library/"+section);
+  }
+  async function saveResult(){
+   try{
+    if(account)await api("/rest/v1/studio_progress",row);
+    else localStorage.setItem(local,JSON.stringify([...records,row]));
+   }catch{
+    if(started!==view)return;
+    $("actions").querySelector(".save-retry")?.remove();
+    button($("actions"),"저장 실패 · 다시 저장",saveResult).classList.add("save-retry");
+    return;
+   }
+   if(session?.user.id!==account)return;
+   records.push(row);
+   overview();
+   if(started!==view)return;
+   $("actions").querySelector(".save-retry")?.remove();
+   if(test){
+    const next=diagnostic.find(n=>!records.some(r=>r.task===n&&r.diagnostic));
+    linkAction($("actions"),next===undefined?"추천 학습 보기":"다음 진단 문제",next===undefined?"home":"diagnostic/"+next);
+   }
+  }
+  await saveResult();
  }
- if(spoken){const details=document.createElement("details"),label=document.createElement("summary"),script=document.createElement("p");label.textContent="영어 원문 보기";script.lang="en";script.textContent=q.prompt;details.append(label,script);$("choices").append(details)}}
 }
 function audioControl(index,script,isSample){
  const audio=document.createElement("audio");audio.controls=true;listeningPlayer=audio;

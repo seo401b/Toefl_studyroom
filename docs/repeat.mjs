@@ -15,12 +15,18 @@ export function repeatAttempt({panel, sample, sentence, assess, finish, prepared
   replay.disabled = true;
   const controls = document.createElement("div");
   controls.className = "repeat-controls";
+  const clock = document.createElement("span");
+  clock.className = "repeat-time";
+  let tick;
   controls.append(action, replay);
-  card.append(status, hint, controls);
+  card.append(status, clock, hint, controls);
   panel.append(card);
   function show(title, detail, label, handler) {
+    clearInterval(tick);
+    clock.textContent = "";
     status.textContent = title;
     hint.textContent = detail;
+    replay.hidden = phase !== "review";
     action.hidden = !label;
     action.textContent = label || "";
     action.onclick = handler || null;
@@ -72,7 +78,7 @@ export function repeatAttempt({panel, sample, sentence, assess, finish, prepared
       reference.oncanplay = null;
       if(!closed && phase==="prepare") authorize();
     };
-    reference.onerror = () => {if(!closed) fail("기준 음성을 불러오지 못했습니다.", prepare);};
+    reference.onerror = () => {if(!closed && ["prepare","ready","playing"].includes(phase)) fail("기준 음성을 불러오지 못했습니다.", prepare);};
     if(sample){reference.src=sample;reference.load();return;}
     stopWorker();
     try {
@@ -121,7 +127,7 @@ export function repeatAttempt({panel, sample, sentence, assess, finish, prepared
           show("연습 결과","두 음성을 번갈아 들으며 피드백을 확인하세요.","내 녹음 듣기",()=>{reference.pause();mine.currentTime=0;mine.play().catch(()=>{hint.textContent="녹음을 재생할 수 없습니다.";});});
           replay.disabled=false;
           replay.onclick=()=>{mine.pause();reference.currentTime=0;reference.play().catch(()=>{hint.textContent="기준 음성을 재생할 수 없습니다.";});};
-          await finish(result.score,result.feedback);
+          await finish(result.score,result.feedback,result.metrics);
         }catch(error){
           if(closed)return;
           if(phase==="review"){hint.textContent="결과를 학습 기록에 저장하지 못했습니다.";return;}
@@ -130,12 +136,19 @@ export function repeatAttempt({panel, sample, sentence, assess, finish, prepared
       };
       recorder.start();
       show("녹음 중", "방금 들은 문장을 말하고, 끝나면 녹음 완료를 누르세요.","녹음 완료",stopRecording);
+      const start = performance.now();
+      const updateTime = () => {
+        const seconds = Math.min(38, Math.floor((performance.now()-start)/1000));
+        clock.textContent="0:"+String(seconds).padStart(2,"0")+" / 0:38";
+      };
+      updateTime();
+      tick=setInterval(updateTime,250);
       timer=setTimeout(stopRecording,38000);
     }catch{fail("녹음을 시작할 수 없습니다.",authorize);}
   };
   prepare();
   return ()=>{
-    closed=true;clearTimeout(timer);stopWorker();
+    closed=true;clearInterval(tick);clearTimeout(timer);stopWorker();
     reference.onended=reference.onerror=reference.oncanplay=null;
     if(recorder){recorder.onstop=null;recorder.onerror=null;stopRecording();}
     releaseMic();reference.pause();mine.pause();
